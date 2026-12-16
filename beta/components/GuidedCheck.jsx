@@ -198,7 +198,7 @@ export default function GuidedCheck({ pack, form, person, setPerson, onSubmit, o
               setIndex(0)
               setPhase('step')
             }}>Start check</button>
-            {onBack ? <button type="button" className="p2-btn ghost" onClick={onBack}>Other checks</button> : null}
+            {onBack && (pack.checks || []).length > 1 ? <button type="button" className="p2-btn ghost" onClick={onBack}>Other checks</button> : null}
           </div>
         </>
       )}
