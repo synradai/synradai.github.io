@@ -1,4 +1,5 @@
 import { perthDate } from './time.js'
+import { GUIDED_CHECKS } from './locations.js'
 
 export const QUESTION_TYPES = ['ynna', 'text', 'number', 'photo', 'signature', 'dropdown']
 export const HOUR_LIMIT = 20
@@ -108,7 +109,7 @@ export function prepareQrForms(draft) {
       }
     })
     if (!questions.length) throw new Error(`${title} needs at least one question.`)
-    return { id, title, questions }
+    return form?.guided ? { id, title, guided: true, questions } : { id, title, questions }
   })
 }
 
@@ -133,12 +134,17 @@ export function qrFormsDraft(stored) {
   }
 }
 
+function withGuided(forms) {
+  const ids = new Set(forms.map((form) => form.id))
+  return [...forms, ...clone(GUIDED_CHECKS).filter((form) => !ids.has(form.id))]
+}
+
 export function resolveQrForms(stored) {
-  if (!Array.isArray(stored) || !stored.length) return clone(DEFAULT_QR_FORMS)
+  if (!Array.isArray(stored) || !stored.length) return withGuided(clone(DEFAULT_QR_FORMS))
   try {
-    return prepareQrForms(stored)
+    return withGuided(prepareQrForms(stored))
   } catch {
-    return clone(DEFAULT_QR_FORMS)
+    return withGuided(clone(DEFAULT_QR_FORMS))
   }
 }
 
@@ -204,6 +210,7 @@ export function buildStopAction({
   supervisorName = '',
   siteId = '',
   ruleset = 'general',
+  extra = null,
 }) {
   const now = new Date().toISOString()
   return {
@@ -225,6 +232,7 @@ export function buildStopAction({
       note: `${personName} stopped on: ${(failed || []).map((item) => item.label).join('; ')}`,
       occurredAt: now.slice(0, 16),
       emailHook: 'pending',
+      ...(extra || {}),
     },
     links: [{ id: submissionId, kind: 'form_submission' }],
     flags: [],
@@ -251,6 +259,12 @@ export function snapshotAnswers(form, answers) {
 
 export function displayAnswer(entry) {
   const value = entry?.value
+  if (entry?.type === 'ynna' && entry?.style === 'check') {
+    if (value === 'yes') return 'Pass'
+    if (value === 'no') return 'Fail'
+    if (value === 'na') return 'N/A'
+    return 'Not checked'
+  }
   if (entry?.type === 'ynna') {
     if (value === 'yes') return 'Yes'
     if (value === 'no') return 'No'

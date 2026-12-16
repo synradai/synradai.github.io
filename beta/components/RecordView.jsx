@@ -230,10 +230,12 @@ export default function RecordView({ app, id }) {
         {links.length === 0 && <p className="muted">Nothing linked yet.</p>}
         {links.map((link) => {
           const other = app.rows.find((row) => row.id === link.id)
-          const label = other ? `${TIMELINE_LABELS[other.kind] || other.kind}: ${timelineTitle(other)}` : 'Linked record is not on this device'
+          const label = link.kind === 'form_submission'
+            ? 'QR check'
+            : other ? `${TIMELINE_LABELS[other.kind] || other.kind}: ${timelineTitle(other)}` : 'Linked record is not on this device'
           return (
             <p key={link.id}>
-              <a href={`#/hse/record/${link.id}`}>{label}</a>
+              <a href={link.kind === 'form_submission' ? `#/hse/forms/${link.id}` : `#/hse/record/${link.id}`}>{label}</a>
               {' '}
               <button type="button" className="text-btn" onClick={() => removeLink(link.id)}>Unlink</button>
             </p>

@@ -107,6 +107,71 @@ const DEFAULT_FORMS = [
   },
 ];
 
+const step = (id: string, label: string, help = "") => ({
+  id,
+  type: "ynna",
+  label,
+  required: true,
+  critical: true,
+  help,
+  options: [] as string[],
+});
+
+// Phase 2 guided checks. Keep in step with beta/lib/locations.js.
+const GUIDED_CHECKS = [
+  {
+    id: "crib-room-check",
+    title: "Crib room check",
+    guided: true,
+    questions: [
+      step("extinguisher", "Fire extinguisher is in place and tagged in date", "Check the tag date and the gauge is in the green."),
+      step("first-aid", "First aid kit is stocked and in date"),
+      step("water", "Drinking water and eyewash are clean and working"),
+      step("exits", "Exits and walkways are clear"),
+      step("leads", "Leads and RCD are tagged in date", "Look for damaged cords or missing tags."),
+      step("clean", "Room is clean and food is stored properly"),
+      step("emergency", "Emergency numbers and muster point are on the wall"),
+    ],
+  },
+  {
+    id: "store-check",
+    title: "Store check",
+    guided: true,
+    questions: [
+      step("harness-tags", "Harnesses and lanyards carry this quarter's tag colour", "Wrong colour means it cannot be used until it is re-tagged."),
+      step("oos", "Out-of-service gear is separated and tagged", "Black and yellow tag, away from serviceable gear."),
+      step("extinguisher", "Fire extinguisher is tagged in date"),
+      step("shelving", "Shelving is secure and heavy items are low"),
+      step("spill", "Spill kit is stocked"),
+      step("walkways", "Walkways and the door are clear"),
+    ],
+  },
+  {
+    id: "work-area-check",
+    title: "Work area check",
+    guided: true,
+    questions: [
+      step("barricade", "Area is barricaded and signed"),
+      step("ground", "Ground is firm and level for the work"),
+      step("overhead", "Overhead hazards are controlled", "Powerlines, falling objects, other crews working above."),
+      step("scaf-tag", "Scaffold tag is green and in date", "If there is no scaffold here, pick N/A."),
+      step("access", "Access and exit are clear"),
+      step("housekeeping", "Housekeeping is ok"),
+      step("weather", "Weather is ok to work", "Wind, heat, lightning, rain."),
+    ],
+  },
+];
+
+const LOCATION_KINDS = ["crib", "store", "work", "other"];
+
+function parseLocation(targetId: string) {
+  const text = String(targetId || "");
+  const at = text.indexOf(":");
+  const kind = at > 0 ? text.slice(0, at) : "other";
+  const checkIds = (at > 0 ? text.slice(at + 1) : text).split(",").map((id) => id.trim()).filter(Boolean);
+  return { kind: LOCATION_KINDS.includes(kind) ? kind : "other", checkIds };
+}
+
 type Question = {
   id: string;
   type: string;
@@ -117,7 +182,12 @@ type Question = {
   options: string[];
 };
 
-type FormDef = { id: string; title: string; questions: Question[] };
+type FormDef = { id: string; title: string; guided?: boolean; questions: Question[] };
+
+function withGuided(forms: FormDef[]): FormDef[] {
+  const ids = new Set(forms.map((form) => form.id));
+  return [...forms, ...(GUIDED_CHECKS as FormDef[]).filter((form) => !ids.has(form.id))];
+}
 
 function allowedOrigins() {
   const extra = (Deno.env.get("BETA_ALLOWED_ORIGINS") || "")
@@ -161,7 +231,7 @@ function perthToday() {
 }
 
 function cleanForms(value: unknown): FormDef[] {
-  if (!Array.isArray(value)) return DEFAULT_FORMS;
+  if (!Array.isArray(value)) return withGuided(DEFAULT_FORMS);
   const forms: FormDef[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object") continue;
@@ -191,9 +261,9 @@ function cleanForms(value: unknown): FormDef[] {
         options,
       });
     }
-    if (questions.length) forms.push({ id, title, questions });
+    if (questions.length) forms.push(row.guided ? { id, title, guided: true, questions } : { id, title, questions });
   }
-  return forms.length ? forms : DEFAULT_FORMS;
+  return withGuided(forms.length ? forms : DEFAULT_FORMS);
 }
 
 function assess(form: FormDef, answers: Record<string, unknown>, personName: string) {
@@ -219,6 +289,42 @@ function assess(form: FormDef, answers: Record<string, unknown>, personName: str
     }
   }
   return { errors, failed, stopped: failed.length > 0 };
+}
+
+// Guided run: the job stops at the failed step, so later steps are not asked.
+function assessGuided(form: FormDef, answers: Record<string, unknown>, personName: string, stopAt: string) {
+  const errors: string[] = [];
+  if (!personName.trim()) errors.push("Add your name.");
+  const stopIndex = stopAt ? form.questions.findIndex((question) => question.id === stopAt) : -1;
+  if (stopAt && stopIndex < 0) errors.push("That check item is not on this check.");
+  const asked = stopIndex >= 0 ? form.questions.slice(0, stopIndex + 1) : form.questions;
+  const failed: { id: string; label: string }[] = [];
+  for (const question of asked) {
+    const value = answers[question.id];
+    if (question.type === "ynna") {
+      const picked = value === "yes" || value === "no" || value === "na";
+      if (question.required && !picked) errors.push(`${question.label} needs an answer.`);
+      if (value === "no") failed.push({ id: question.id, label: question.label });
+    } else if (question.required && (value == null || value === "")) {
+      errors.push(`${question.label} needs an answer.`);
+    }
+  }
+  if (stopIndex >= 0 && !failed.some((item) => item.id === stopAt)) errors.push("The job only stops on a failed item.");
+  return { errors, failed, stopped: failed.length > 0, asked: asked.length };
+}
+
+function perthNowLocal() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Australia/Perth",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const get = (type: string) => parts.find((part) => part.type === type)?.value || "00";
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }
 
 function dataUrlBytes(value: string) {
@@ -270,7 +376,9 @@ Deno.serve(async (req) => {
     .maybeSingle();
 
   if (!code || !code.active) return json({ ok: false, error: "This code is not valid." }, 404);
-  if (code.target_type !== "form") return json({ ok: false, error: "This code is not a form yet." }, 404);
+  if (code.target_type !== "form" && code.target_type !== "location") {
+    return json({ ok: false, error: "This code is not a form yet." }, 404);
+  }
 
   const { data: site } = await admin
     .from("sites")
@@ -286,16 +394,41 @@ Deno.serve(async (req) => {
     .eq("key", "qr_forms")
     .maybeSingle();
   const forms = cleanForms(config?.value);
-  const form = forms.find((item) => item.id === code.target_id);
-  if (!form) return json({ ok: false, error: "This form is no longer available." }, 404);
   const version = Number(config?.version || 0);
+  const isLocation = code.target_type === "location";
+  const location = isLocation ? parseLocation(code.target_id) : null;
+  const offered = location
+    ? location.checkIds.map((id) => forms.find((item) => item.id === id)).filter((item): item is FormDef => Boolean(item))
+    : [];
+  if (isLocation && !offered.length) return json({ ok: false, error: "This location has no checks yet." }, 404);
+
+  const logo = async () => {
+    if (!site.logo_path) return "";
+    const signed = await admin.storage.from("site-logos").createSignedUrl(site.logo_path, 3600);
+    return signed.data?.signedUrl || "";
+  };
+
+  if (isLocation && body.op === "open") {
+    return json({
+      ok: true,
+      targetType: "location",
+      label: code.label || "",
+      kind: location?.kind || "other",
+      siteName: site.name || "",
+      clientName: site.client_name || "",
+      logoUrl: await logo(),
+      version,
+      checks: offered.map((item) => ({ id: item.id, title: item.title, guided: Boolean(item.guided), version, questions: item.questions })),
+    });
+  }
+
+  const form = isLocation
+    ? offered.find((item) => item.id === String(body.formId || ""))
+    : forms.find((item) => item.id === code.target_id);
+  if (!form) return json({ ok: false, error: "This form is no longer available." }, 404);
 
   if (body.op === "open") {
-    let logoUrl = "";
-    if (site.logo_path) {
-      const signed = await admin.storage.from("site-logos").createSignedUrl(site.logo_path, 3600);
-      logoUrl = signed.data?.signedUrl || "";
-    }
+    const logoUrl = await logo();
     return json({
       ok: true,
       targetType: "form",
@@ -303,7 +436,7 @@ Deno.serve(async (req) => {
       siteName: site.name || "",
       clientName: site.client_name || "",
       logoUrl,
-      form: { id: form.id, title: form.title, version, questions: form.questions },
+      form: { id: form.id, title: form.title, guided: Boolean(form.guided), version, questions: form.questions },
     });
   }
 
@@ -322,7 +455,16 @@ Deno.serve(async (req) => {
     flat[question.id] = typeof value === "string" ? value : value == null ? "" : String(value);
   }
 
-  const result = assess(form, flat, personName);
+  const guided = Boolean(form.guided);
+  const stopAt = guided ? String(body.stopAt || "").slice(0, 80) : "";
+  const result = guided ? assessGuided(form, flat, personName, stopAt) : assess(form, flat, personName);
+  const rawNotes = guided && body.itemNotes && typeof body.itemNotes === "object" ? body.itemNotes as Record<string, unknown> : {};
+  const rawPhotos = guided && body.itemPhotos && typeof body.itemPhotos === "object" ? body.itemPhotos as Record<string, unknown> : {};
+  for (const value of Object.values(rawPhotos)) {
+    if (typeof value === "string" && value.length > MAX_DATA_URL) {
+      return json({ ok: false, error: "A photo on this check is too large." }, 413);
+    }
+  }
   if (result.errors.length) return json({ ok: false, error: result.errors[0] }, 400);
 
   const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -352,7 +494,25 @@ Deno.serve(async (req) => {
     } else if (typeof stored === "string") {
       stored = stored.slice(0, 4000);
     }
-    snapshot[question.id] = { id: question.id, label: question.label, type: question.type, value: stored };
+    const entry: Record<string, unknown> = { id: question.id, label: question.label, type: question.type, value: stored };
+    if (guided) {
+      entry.style = "check";
+      const note = rawNotes[question.id];
+      if (typeof note === "string" && note.trim()) entry.note = note.trim().slice(0, 1000);
+      const photo = rawPhotos[question.id];
+      if (typeof photo === "string" && photo.startsWith("data:")) {
+        const parsed = dataUrlBytes(photo);
+        if (!parsed) return json({ ok: false, error: "A photo on this check could not be read." }, 400);
+        const path = `${code.org_id}/${submissionId}/${question.id}-photo`;
+        const uploaded = await admin.storage.from("form-evidence").upload(path, parsed.bytes, {
+          contentType: parsed.contentType,
+          upsert: false,
+        });
+        if (uploaded.error) return json({ ok: false, error: "A photo could not be stored." }, 500);
+        entry.photo = { path, contentType: parsed.contentType };
+      }
+    }
+    snapshot[question.id] = entry;
   }
 
   const inserted = await admin.from("form_submissions").insert({
@@ -407,6 +567,15 @@ Deno.serve(async (req) => {
       actionId = `stop-${submissionId}`;
       const now = new Date().toISOString();
       const failedLabels = result.failed.map((item) => item.label).join("; ");
+      const whenLocal = perthNowLocal();
+      const firstFailed = result.failed[0]?.id || "";
+      const failedEntry = (snapshot[firstFailed] || {}) as Record<string, unknown>;
+      const failedNote = typeof failedEntry.note === "string" ? failedEntry.note : "";
+      const failedPhoto = (failedEntry.photo as { path?: string } | undefined)?.path || "";
+      const where = code.label || site.name || "site";
+      const note = guided
+        ? `${personName}${company ? ` (${company})` : ""} failed "${failedLabels}" at ${where}, ${whenLocal.replace("T", " ")} Perth time.${failedNote ? ` Note: ${failedNote}` : ""}${failedPhoto ? " Photo attached to the check." : ""}`
+        : `${personName} stopped on: ${failedLabels}`;
       const payload = {
         id: actionId,
         kind: "action",
@@ -423,9 +592,16 @@ Deno.serve(async (req) => {
           owner: ownerName,
           ownerId,
           due: perthToday(),
-          note: `${personName} stopped on: ${failedLabels}`,
-          occurredAt: now.slice(0, 16),
+          note,
+          occurredAt: whenLocal,
           emailHook: "pending",
+          location: where,
+          item: failedLabels,
+          checkedBy: personName,
+          checkTitle: form.title,
+          submissionId,
+          photoPath: failedPhoto,
+          stopTheJob: true,
         },
         links: [{ id: submissionId, kind: "form_submission" }],
         flags: [],
