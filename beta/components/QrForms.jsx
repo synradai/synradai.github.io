@@ -50,7 +50,8 @@ export function QrFormList({ app }) {
       <h1>Submissions</h1>
       <p className="lede">Forms filed from a code on this site. A critical No is marked stop the job.</p>
       <div className="actions no-print">
-        <a className="btn" href="#/hse/forms/codes">QR codes</a>
+        <a className="btn" href="#/hse/locations">Location codes</a>
+        <a className="btn ghost" href="#/hse/forms/codes">Form codes</a>
         <Button type="button" kind="ghost" onClick={exportCsv}>Export CSV</Button>
       </div>
       <div className="grid cards">
@@ -85,7 +86,7 @@ export function QrFormList({ app }) {
 
 export function QrCodeSheet({ app }) {
   const forms = resolveQrForms(app.qrForms)
-  const codes = app.qrCodes || []
+  const codes = (app.qrCodes || []).filter((code) => code.targetType !== 'location')
   const [formId, setFormId] = useState(forms[0]?.id || 'take5')
   const [label, setLabel] = useState('')
   const [images, setImages] = useState({})
@@ -156,6 +157,7 @@ export function QrCodeSheet({ app }) {
       </p>
       <div className="actions no-print">
         <a className="btn ghost" href="#/hse/forms">Submissions</a>
+        <a className="btn ghost" href="#/hse/locations">Location codes</a>
         <Button type="button" kind="ghost" onClick={() => window.print()}>Print</Button>
         <Button type="button" kind="ghost" onClick={pdf}>PDF</Button>
       </div>
@@ -205,12 +207,15 @@ export function QrSubmission({ app, id }) {
     let cancel = false
     ;(async () => {
       const next = {}
+      const wanted = []
       for (const entry of Object.values(row.answers || {})) {
-        const path = entry?.value?.path
-        if (!path) continue
+        if (entry?.value?.path) wanted.push([entry.id, entry.value.path])
+        if (entry?.photo?.path) wanted.push([`${entry.id}-photo`, entry.photo.path])
+      }
+      for (const [key, path] of wanted) {
         const { data } = await supabase.storage.from('form-evidence').download(path)
         if (!data || cancel) continue
-        next[entry.id] = await new Promise((resolve) => {
+        next[key] = await new Promise((resolve) => {
           const reader = new FileReader()
           reader.onload = () => resolve(String(reader.result || ''))
           reader.onerror = () => resolve('')
@@ -295,9 +300,16 @@ export function QrSubmission({ app, id }) {
           <h2>{entry.label}</h2>
           {entry.type === 'photo' || entry.type === 'signature' ? (
             imageFor(entry) ? <img className="public-photo" src={imageFor(entry)} alt="" /> : <p className="muted">Attached</p>
+          ) : entry.style === 'check' ? (
+            <p>
+              <span className={`reg-chip status ${entry.value === 'no' ? 'lock' : entry.value === 'yes' ? 'ok' : 'muted'}`}>{displayAnswer(entry)}</span>
+            </p>
           ) : (
             <p>{displayAnswer(entry) || '—'}</p>
           )}
+          {entry.note ? <p>Note: {entry.note}</p> : null}
+          {typeof entry.photo === 'string' && entry.photo.startsWith('data:') ? <img className="public-photo" src={entry.photo} alt="" /> : null}
+          {photos[`${entry.id}-photo`] ? <img className="public-photo" src={photos[`${entry.id}-photo`]} alt="" /> : null}
         </div>
       ))}
       {row.stopped && (

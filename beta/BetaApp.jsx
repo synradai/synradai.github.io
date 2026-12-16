@@ -10,6 +10,7 @@ import HseHome from './components/HseHome.jsx'
 import Injury from './components/Injury.jsx'
 import Inspections from './components/Inspections.jsx'
 import Investigate from './components/Investigate.jsx'
+import Locations from './components/Locations.jsx'
 import Login from './components/Login.jsx'
 import { RegisterBase, RegisterRecord, RegistersHome } from './components/Registers.jsx'
 import Leads from './components/Leads.jsx'
@@ -82,6 +83,7 @@ function Screen({ route }) {
   else if (route.screen === 'register-row') body = <RegisterRecord app={app} id={route.id} tableId={route.tableId} rowId={route.rowId} />
   else if (route.screen === 'forms') body = <QrFormList app={app} />
   else if (route.screen === 'form-codes') body = <QrCodeSheet app={app} />
+  else if (route.screen === 'locations') body = <Locations app={app} />
   else if (route.screen === 'form-detail') body = <QrSubmission key={route.id} app={app} id={route.id} />
   else if (route.screen === 'admin') body = <Admin app={app} />
 

@@ -16,7 +16,9 @@ import {
   supervisorFor,
   tooManySubmissions,
 } from '../lib/qrForms.js'
+import { assessGuided, locationChecks, parseLocation } from '../lib/locations.js'
 import { isBackendEnabled, supabaseKey, supabaseUrl } from '../lib/supabase.js'
+import GuidedCheck, { LocationLanding } from './GuidedCheck.jsx'
 import { Button, Field } from './ui.jsx'
 
 async function readFile(file) {
@@ -118,6 +120,25 @@ export default function PublicForm({ token }) {
       if (!isBackendEnabled) {
         const code = loadLocalCodes().find((item) => item.token === token && item.active)
         if (!code) return fail('This code is not valid.')
+        if (code.targetType === 'location') {
+          const checks = locationChecks(code, resolveQrForms(null)).map((item) => ({ ...item, version: 0 }))
+          if (!checks.length) return fail('This location has no checks yet.')
+          if (!cancel) {
+            setPack({
+              targetType: 'location',
+              label: code.label || '',
+              kind: parseLocation(code.targetId).kind,
+              siteName: code.siteName || '',
+              clientName: code.clientName || '',
+              logoUrl: '',
+              code,
+              checks,
+              form: null,
+            })
+            setPhase('location')
+          }
+          return
+        }
         if (code.targetType !== 'form') return fail('This code is not a form yet.')
         const form = resolveQrForms(null).find((item) => item.id === code.targetId)
         if (!form) return fail('This form is no longer available.')
@@ -130,7 +151,7 @@ export default function PublicForm({ token }) {
             code,
             form: { ...form, version: 0 },
           })
-          setPhase('form')
+          setPhase(form.guided ? 'guided' : 'form')
         }
         return
       }
@@ -146,6 +167,22 @@ export default function PublicForm({ token }) {
         })
         const body = await response.json().catch(() => ({}))
         if (!response.ok || !body.ok) return fail(body.error || 'This code is not valid.')
+        if (body.targetType === 'location') {
+          if (!cancel) {
+            setPack({
+              targetType: 'location',
+              label: body.label || '',
+              kind: body.kind || 'other',
+              siteName: body.siteName || '',
+              clientName: body.clientName || '',
+              logoUrl: body.logoUrl || '',
+              checks: body.checks || [],
+              form: null,
+            })
+            setPhase('location')
+          }
+          return
+        }
         if (!cancel) {
           setPack({
             label: body.label || '',
@@ -154,7 +191,7 @@ export default function PublicForm({ token }) {
             logoUrl: body.logoUrl || '',
             form: body.form,
           })
-          setPhase('form')
+          setPhase(body.form?.guided ? 'guided' : 'form')
         }
       } catch {
         fail('This form could not be opened.')
@@ -164,6 +201,107 @@ export default function PublicForm({ token }) {
   }, [token])
 
   const setAnswer = (id, value) => setAnswers((prev) => ({ ...prev, [id]: value }))
+
+  const pickCheck = (check) => {
+    setAnswers({})
+    setError('')
+    setPack((prev) => ({ ...prev, form: check }))
+    setPhase(check.guided ? 'guided' : 'form')
+    window.scrollTo(0, 0)
+  }
+
+  const backToLocation = pack?.targetType === 'location'
+    ? () => { setPack((prev) => ({ ...prev, form: null })); setPhase('location') }
+    : null
+
+  // Guided check: a Fail sends straight away with stopAt set to that item.
+  const submitGuided = async ({ answers: given, notes, photos, stopAt }) => {
+    const form = pack.form
+    savePerson(person)
+    if (!isBackendEnabled) {
+      const check = assessGuided(form, given, person.name, stopAt)
+      if (check.errors.length) return { ok: false, error: check.errors[0] }
+      const freshCode = loadLocalCodes().find((item) => item.token === token && item.active) || pack.code
+      const existing = loadLocalSubmissions()
+      if (tooManySubmissions(existing, freshCode.id)) return { ok: false, error: 'Too many checks from this code in the last hour.' }
+      const snapshot = snapshotAnswers(form, given)
+      for (const question of form.questions) {
+        snapshot[question.id].style = 'check'
+        if (notes?.[question.id]) snapshot[question.id].note = String(notes[question.id]).trim().slice(0, 1000)
+        if (photos?.[question.id]) snapshot[question.id].photo = photos[question.id]
+      }
+      const submission = {
+        id: crypto.randomUUID(),
+        siteId: freshCode.siteId,
+        qrId: freshCode.id,
+        formId: form.id,
+        formVersion: form.version || 0,
+        formTitle: form.title,
+        areaLabel: pack.label,
+        personName: person.name.trim(),
+        company: person.company.trim(),
+        role: person.role.trim(),
+        answers: snapshot,
+        failed: check.failed,
+        stopped: check.stopped,
+        actionId: '',
+        createdAt: new Date().toISOString(),
+      }
+      if (check.stopped) {
+        const remembered = supervisorFor(freshCode.siteId)
+        const first = check.failed[0]
+        const note = notes?.[first.id] ? String(notes[first.id]).trim() : ''
+        const action = buildStopAction({
+          submissionId: submission.id,
+          formTitle: form.title,
+          label: pack.label,
+          personName: submission.personName,
+          failed: check.failed,
+          supervisorId: freshCode.supervisorId || remembered.id,
+          supervisorName: freshCode.supervisorName || remembered.name,
+          siteId: freshCode.siteId,
+          ruleset: 'general',
+          extra: {
+            note: `${submission.personName} failed "${first.label}" at ${pack.label || 'site'}.${note ? ` Note: ${note}` : ''}`,
+            location: pack.label || '',
+            item: first.label,
+            checkedBy: submission.personName,
+            checkTitle: form.title,
+            submissionId: submission.id,
+            stopTheJob: true,
+          },
+        })
+        submission.actionId = action.id
+        saveLocalAction(action)
+      }
+      saveLocalSubmissions([submission, ...existing])
+      notifyLocalQr()
+      return { ok: true, stopped: check.stopped, failed: check.failed, actionId: submission.actionId }
+    }
+    const response = await fetch(`${supabaseUrl}/functions/v1/submit-form`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        apikey: supabaseKey,
+        authorization: `Bearer ${supabaseKey}`,
+      },
+      body: JSON.stringify({
+        op: 'submit',
+        token,
+        formId: form.id,
+        stopAt: stopAt || '',
+        personName: person.name.trim(),
+        company: person.company.trim(),
+        role: person.role.trim(),
+        answers: given,
+        itemNotes: notes || {},
+        itemPhotos: photos || {},
+      }),
+    })
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok || !body.ok) return { ok: false, error: body.error || 'The check could not be filed.' }
+    return { ok: true, stopped: Boolean(body.stopped), failed: body.failed || [], actionId: body.actionId || '' }
+  }
 
   const submit = async () => {
     if (!pack || busy) return
@@ -233,6 +371,7 @@ export default function PublicForm({ token }) {
         body: JSON.stringify({
           op: 'submit',
           token,
+          formId: pack.form.id,
           personName: person.name.trim(),
           company: person.company.trim(),
           role: person.role.trim(),
@@ -254,6 +393,25 @@ export default function PublicForm({ token }) {
   }
 
   const brand = pack?.clientName || pack?.siteName || 'Safe Intelligence'
+
+  if (phase === 'location' && pack) {
+    return <div className="public-form"><LocationLanding pack={pack} onPick={pickCheck} /></div>
+  }
+  if (phase === 'guided' && pack?.form) {
+    return (
+      <div className="public-form">
+        <GuidedCheck
+          key={pack.form.id}
+          pack={pack}
+          form={pack.form}
+          person={person}
+          setPerson={setPerson}
+          onSubmit={submitGuided}
+          onBack={backToLocation}
+        />
+      </div>
+    )
+  }
 
   return (
     <div className={`public-form${phase === 'stop' ? ' is-stop' : ''}`}>

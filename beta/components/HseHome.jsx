@@ -46,6 +46,11 @@ export default function HseHome({ app }) {
           <strong>Scene photo check</strong>
           <span>Grok looks for missed hazards and possible breach areas.</span>
         </a>
+        <a className="card" href="#/hse/locations">
+          <span className="tag live">QR</span>
+          <strong>Locations and guided checks</strong>
+          <span>A sticker in each crib room, store, and work area. Scan, check item by item. A Fail stops the job.</span>
+        </a>
         <a className="card" href="#/hse/forms">
           <span className="tag live">QR</span>
           <strong>QR forms</strong>

@@ -861,13 +861,13 @@ export function AppState({ children }) {
     qrCodes: (qrCodes || []).filter((code) => code.siteId === site.activeSiteId),
     submissions: (submissions || []).filter((row) => row.siteId === site.activeSiteId),
     qrForms: resolveQrForms(remoteConfig.qr_forms?.value),
-    async addQrCode({ targetId, label } = {}) {
+    async addQrCode({ targetId, label, targetType = 'form' } = {}) {
       const active = (site.sites || []).find((item) => item.id === site.activeSiteId) || {}
       const row = {
         id: crypto.randomUUID(),
         token: newToken(),
         siteId: site.activeSiteId,
-        targetType: 'form',
+        targetType,
         targetId,
         label: String(label || '').trim(),
         active: true,
@@ -887,7 +887,7 @@ export function AppState({ children }) {
       const { data, error } = await supabase.from('qr_codes').insert({
         site_id: site.activeSiteId,
         token: row.token,
-        target_type: 'form',
+        target_type: targetType,
         target_id: targetId,
         label: row.label,
       }).select('id,token,site_id,target_type,target_id,label,active,created_at').single()

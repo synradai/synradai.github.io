@@ -4,7 +4,7 @@ import { go } from '../lib/routes.js'
 export default function Shell({ app, route, children }) {
   const { user, signOut, cloudNote, storageWarning, isAdmin } = app
   const enabled = app.navModules || MODULES.filter((mod) => app.modules[mod.id])
-  const screen = route.screen === 'form-codes' || route.screen === 'form-detail' ? 'forms' : route.screen
+  const screen = route.screen === 'form-codes' || route.screen === 'form-detail' || route.screen === 'locations' ? 'forms' : route.screen
   const active = screen === 'home' || screen === 'setup' || screen === 'import' || screen === 'admin' || screen === 'forms'
     ? screen
     : (['capture', 'scan', 'scene', 'register', 'record', 'investigate', 'hse', 'day', 'audit', 'actions', 'injury', 'inspections', 'dashboard'].includes(screen) ? 'hse' : screen)
