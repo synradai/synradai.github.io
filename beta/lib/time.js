@@ -28,7 +28,11 @@ export function shiftDate(isoDate, days) {
 }
 
 export function formatWhen(value) {
-  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
+  const text = String(value || '')
+  // Timestamps with a zone (Z or +00:00, as the database returns) are converted
+  // to Perth time. Local date-times with no zone are already Perth time.
+  const zoned = /(Z|[+-]\d{2}:?\d{2})$/.test(text)
+  const match = zoned ? null : text.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
   if (match) return `${match[3]}/${match[2]}/${match[1]} ${match[4]}:${match[5]} AWST`
   if (!value) return ''
   const date = new Date(value)
