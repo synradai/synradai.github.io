@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-beta/
+dist-gear/
 supabase/.temp/
 .env
 .env.*
