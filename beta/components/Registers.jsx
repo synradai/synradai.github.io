@@ -262,20 +262,139 @@ function CheckPill({ check }) {
   return <span className={`reg-chip status ${check.tone}`} style={style}>{check.label}</span>
 }
 
-function DataRows({ rows, fields, table, rowColor, baseId, showUse, now }) {
+function EditableCell({ field, row, tableId, app, readOnly, onError }) {
+  const value = row.values?.[field.id]
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(value)
+  const locked = readOnly || row.readOnly
+
+  useEffect(() => { setDraft(value) }, [value])
+
+  const save = async (next) => {
+    setEditing(false)
+    if (locked) return
+    const before = value == null ? '' : value
+    const after = next == null ? '' : next
+    if (JSON.stringify(before) === JSON.stringify(after)) return
+    try {
+      await app.saveRegisterRow(tableId, { ...row, values: { ...(row.values || {}), [field.id]: next } })
+    } catch (err) {
+      onError?.(err.message || 'Could not save that cell.')
+    }
+  }
+
+  if (locked || field.type === 'attachment' || field.type === 'qr') {
+    return <Cell field={field} value={value} row={row} />
+  }
+
+  if (field.type === 'checkbox') {
+    return (
+      <button
+        type="button"
+        className="cell-hit"
+        aria-label={`${field.name}: ${value === true ? 'Yes' : value === false ? 'No' : 'Empty'}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          save(value === true ? false : true)
+        }}
+      >
+        <Cell field={field} value={value} row={row} />
+        {value !== true && value !== false && <span className="cell-empty">Set</span>}
+      </button>
+    )
+  }
+
+  if (!editing) {
+    const empty = value == null || value === '' || (Array.isArray(value) && value.length === 0)
+    return (
+      <button
+        type="button"
+        className="cell-hit"
+        aria-label={`Edit ${field.name}`}
+        onClick={(event) => {
+          event.stopPropagation()
+          setDraft(value)
+          setEditing(true)
+        }}
+      >
+        <Cell field={field} value={value} row={row} />
+        {empty && <span className="cell-empty">Add</span>}
+      </button>
+    )
+  }
+
+  if (field.type === 'single_select') {
+    return (
+      <select
+        className="cell-edit"
+        aria-label={field.name}
+        autoFocus
+        value={draft || ''}
+        onClick={(event) => event.stopPropagation()}
+        onChange={(event) => save(event.target.value)}
+        onBlur={() => setEditing(false)}
+      >
+        <option value="">—</option>
+        {(field.options || []).map((option) => <option key={option.id} value={option.label}>{option.label}</option>)}
+      </select>
+    )
+  }
+
+  if (field.type === 'multi_select') {
+    const picked = Array.isArray(draft) ? draft : []
+    return (
+      <div className="cell-edit cell-multi" onClick={(event) => event.stopPropagation()}>
+        {(field.options || []).map((option) => (
+          <label className="checkline" key={option.id}>
+            <input
+              type="checkbox"
+              checked={picked.includes(option.label)}
+              onChange={() => setDraft(picked.includes(option.label) ? picked.filter((item) => item !== option.label) : [...picked, option.label])}
+            />
+            <span>{option.label}</span>
+          </label>
+        ))}
+        <button type="button" className="cell-done" onClick={() => save(picked)}>Done</button>
+      </div>
+    )
+  }
+
+  const inputType = field.type === 'date' ? 'date' : field.type === 'url' ? 'url' : 'text'
+  return (
+    <input
+      className="cell-edit"
+      aria-label={field.name}
+      autoFocus
+      type={inputType}
+      inputMode={field.type === 'number' ? 'decimal' : undefined}
+      value={draft ?? ''}
+      onClick={(event) => event.stopPropagation()}
+      onChange={(event) => setDraft(field.type === 'number' ? (event.target.value === '' ? '' : Number(event.target.value)) : event.target.value)}
+      onBlur={() => save(field.type === 'number' && draft !== '' && Number.isNaN(draft) ? value : draft)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Escape') {
+          setDraft(value)
+          setEditing(false)
+        }
+      }}
+    />
+  )
+}
+
+function DataRows({ rows, fields, table, rowColor, baseId, showUse, now, app, readOnly, onError }) {
   return rows.map((item) => {
     const check = showUse ? rowUse(table, item.values, now) : null
+    const open = () => go(`#/registers/${baseId}/${table.id}/${item.id}`)
     return (
       <tr
         key={item.id}
         className={`${check?.state === 'locked' || check?.state === 'due' ? 'is-locked' : ''}${item.values?._example ? ' is-example' : ''}`}
         style={{ background: rowTint(table, rowColor, item.values) }}
-        onClick={() => go(`#/registers/${baseId}/${table.id}/${item.id}`)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') go(`#/registers/${baseId}/${table.id}/${item.id}`)
-        }}
-        tabIndex={0}
       >
+        <td className="row-open-cell">
+          <button type="button" className="row-open" onClick={open}>Open</button>
+        </td>
         {showUse && (
           <td className="check-cell">
             <CheckPill check={check} />
@@ -284,7 +403,7 @@ function DataRows({ rows, fields, table, rowColor, baseId, showUse, now }) {
         )}
         {fields.map((field, fieldIndex) => (
           <td key={field.id} className={fieldIndex === 0 ? 'lead' : ''}>
-            <Cell field={field} value={item.values?.[field.id]} row={item} />
+            <EditableCell field={field} row={item} tableId={table.id} app={app} readOnly={readOnly} onError={onError} />
           </td>
         ))}
         {fields.length === 0 && <td />}
@@ -298,18 +417,18 @@ function leafCount(group) {
   return group.rows?.length || 0
 }
 
-function GroupBlocks({ groups, depth, fields, table, rowColor, baseId, showUse, now }) {
+function GroupBlocks({ groups, depth, fields, table, rowColor, baseId, showUse, now, app, readOnly, onError }) {
   return groups.map((group) => (
-    <GroupBlock key={group.key} group={group} depth={depth} fields={fields} table={table} rowColor={rowColor} baseId={baseId} showUse={showUse} now={now} />
+    <GroupBlock key={group.key} group={group} depth={depth} fields={fields} table={table} rowColor={rowColor} baseId={baseId} showUse={showUse} now={now} app={app} readOnly={readOnly} onError={onError} />
   ))
 }
 
-function GroupBlock({ group, depth, fields, table, rowColor, baseId, showUse, now }) {
+function GroupBlock({ group, depth, fields, table, rowColor, baseId, showUse, now, app, readOnly, onError }) {
   if (!group.label && !group.children) {
-    return <DataRows rows={group.rows} fields={fields} table={table} rowColor={rowColor} baseId={baseId} showUse={showUse} now={now} />
+    return <DataRows rows={group.rows} fields={fields} table={table} rowColor={rowColor} baseId={baseId} showUse={showUse} now={now} app={app} readOnly={readOnly} onError={onError} />
   }
   const count = group.children ? group.children.reduce((sum, child) => sum + leafCount(child), 0) : (group.rows?.length || 0)
-  const span = Math.max(fields.length, 1) + (showUse ? 1 : 0)
+  const span = Math.max(fields.length, 1) + 1 + (showUse ? 1 : 0)
   return (
     <>
       {group.label && (
@@ -318,8 +437,8 @@ function GroupBlock({ group, depth, fields, table, rowColor, baseId, showUse, no
         </tr>
       )}
       {group.children
-        ? <GroupBlocks groups={group.children} depth={depth + 1} fields={fields} table={table} rowColor={rowColor} baseId={baseId} showUse={showUse} now={now} />
-        : <DataRows rows={group.rows} fields={fields} table={table} rowColor={rowColor} baseId={baseId} showUse={showUse} now={now} />}
+        ? <GroupBlocks groups={group.children} depth={depth + 1} fields={fields} table={table} rowColor={rowColor} baseId={baseId} showUse={showUse} now={now} app={app} readOnly={readOnly} onError={onError} />
+        : <DataRows rows={group.rows} fields={fields} table={table} rowColor={rowColor} baseId={baseId} showUse={showUse} now={now} app={app} readOnly={readOnly} onError={onError} />}
     </>
   )
 }
@@ -408,6 +527,9 @@ export function RegisterBase({ app, id, tableId }) {
   const [error, setError] = useState('')
   const [useFilter, setUseFilter] = useState('')
   const [clearing, setClearing] = useState(false)
+  const [addingTab, setAddingTab] = useState(false)
+  const [addingField, setAddingField] = useState(false)
+  const [addingView, setAddingView] = useState(false)
   const seen = useRef('')
 
   useEffect(() => {
@@ -469,6 +591,7 @@ export function RegisterBase({ app, id, tableId }) {
     if (!name) return
     const idNext = await app.addRegisterTable(base.id, name)
     setTabName('')
+    setAddingTab(false)
     if (idNext) go(`#/registers/${base.id}/${idNext}`)
   }
 
@@ -481,6 +604,7 @@ export function RegisterBase({ app, id, tableId }) {
     await app.addRegisterField(table.id, { id: newId(), name: fieldName.trim(), type: fieldType, options })
     setFieldName('')
     setFieldOptions('')
+    setAddingField(false)
   }
 
   const addView = async (event) => {
@@ -490,6 +614,7 @@ export function RegisterBase({ app, id, tableId }) {
     await app.saveRegisterView(table.id, next)
     setViewName('')
     setViewId(next.id)
+    setAddingView(false)
   }
 
   const onCsv = async (event) => {
@@ -533,10 +658,11 @@ export function RegisterBase({ app, id, tableId }) {
         {base.tables.map((item) => (
           <a key={item.id} role="tab" aria-selected={item.id === table.id} className={item.id === table.id ? 'active' : ''} href={`#/registers/${base.id}/${item.id}`}>{item.name}</a>
         ))}
+        {!base.virtual && <button type="button" className="reg-plus" onClick={() => setAddingTab((value) => !value)}>+ Tab</button>}
       </div>
-      {!base.virtual && (
+      {!base.virtual && addingTab && (
         <form className="reg-add-tab" onSubmit={addTab}>
-          <input aria-label="New tab name" value={tabName} onChange={(event) => setTabName(event.target.value)} placeholder="New tab" />
+          <input aria-label="New tab name" value={tabName} onChange={(event) => setTabName(event.target.value)} placeholder="New tab" autoFocus />
           <Button type="submit" kind="ghost">Add tab</Button>
         </form>
       )}
@@ -546,9 +672,10 @@ export function RegisterBase({ app, id, tableId }) {
           {table.views.map((item) => (
             <button key={item.id} type="button" className={item.id === view?.id ? 'active' : ''} onClick={() => setViewId(item.id)}>{item.name}</button>
           ))}
-          {!base.virtual && (
+          {!base.virtual && !addingView && <button type="button" className="reg-plus" onClick={() => setAddingView(true)}>+ View</button>}
+          {!base.virtual && addingView && (
             <form onSubmit={addView} className="reg-add-tab">
-              <input aria-label="New view name" value={viewName} onChange={(event) => setViewName(event.target.value)} placeholder="New view" />
+              <input aria-label="New view name" value={viewName} onChange={(event) => setViewName(event.target.value)} placeholder="New view" autoFocus />
               <Button type="submit" kind="ghost">Save view</Button>
             </form>
           )}
@@ -664,10 +791,12 @@ export function RegisterBase({ app, id, tableId }) {
             now={now}
             hazard={base.kind === 'out_of_service'}
           />
+          {!base.virtual && <p className="grid-hint">Click a cell to edit it. Open shows the whole record.</p>}
           <div className="reg-scroll">
             <table className="reg-grid">
               <thead>
                 <tr>
+                  <th className="row-open-cell"><span className="sr">Open</span></th>
                   {showUse && <th>Status</th>}
                   {fields.map((field, index) => (
                     <th key={field.id} className={index === 0 ? 'lead' : ''}>{field.name}</th>
@@ -676,13 +805,14 @@ export function RegisterBase({ app, id, tableId }) {
               </thead>
               <tbody>
                 {grouped
-                  ? <GroupBlocks groups={applied.groups} depth={0} fields={fields} table={table} rowColor={applied.rowColor} baseId={base.id} showUse={showUse} now={now} />
-                  : <DataRows rows={applied.rows} fields={fields} table={table} rowColor={applied.rowColor} baseId={base.id} showUse={showUse} now={now} />}
+                  ? <GroupBlocks groups={applied.groups} depth={0} fields={fields} table={table} rowColor={applied.rowColor} baseId={base.id} showUse={showUse} now={now} app={app} readOnly={base.virtual} onError={setError} />
+                  : <DataRows rows={applied.rows} fields={fields} table={table} rowColor={applied.rowColor} baseId={base.id} showUse={showUse} now={now} app={app} readOnly={base.virtual} onError={setError} />}
               </tbody>
             </table>
           </div>
           {applied.rows.length === 0 && <p className="muted">No rows in this view. Add a row, or import a CSV whose headers match the column names.</p>}
-          {!base.virtual && (
+          {!base.virtual && !addingField && <button type="button" className="reg-plus" onClick={() => setAddingField(true)}>+ Field</button>}
+          {!base.virtual && addingField && (
             <form className="reg-add-field" onSubmit={addField}>
               <input aria-label="New field name" value={fieldName} onChange={(event) => setFieldName(event.target.value)} placeholder="New field" />
               <select aria-label="Field type" value={fieldType} onChange={(event) => setFieldType(event.target.value)}>
