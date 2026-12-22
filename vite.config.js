@@ -21,13 +21,13 @@ export default defineConfig({
         // stay out of this service worker so it cannot replace those pages with
         // the Safe Intelligence shell. /tracker/ still ships its own sw.js, which
         // only unregisters the old SwingTrack worker. /muay-thai/ never had one.
-        // /beta/ is the Safe Intelligence beta build. It must not be precached
-        // or served as this app's shell when both are on GitHub Pages.
-        // globPatterns would otherwise precache those index.html files, and the
-        // navigation fallback would serve this app's shell for those URLs
-        // (including with no slash, and with a query string).
-        globIgnores: ['tracker/**', 'muay-thai/**', 'beta/**'],
-        navigateFallbackDenylist: [/^\/tracker\//, /^\/muay-thai(?:\/|\?|$)/, /^\/beta(?:\/|\?|$)/],
+        // /beta/ is the Safe Intelligence beta build. /gear/ is the QR gear
+        // register. Neither may be precached or served as this app's shell
+        // when they share GitHub Pages. globPatterns would otherwise precache
+        // those index.html files, and the navigation fallback would serve this
+        // app's shell for those URLs (including with no slash, and with a query).
+        globIgnores: ['tracker/**', 'muay-thai/**', 'beta/**', 'gear/**'],
+        navigateFallbackDenylist: [/^\/tracker\//, /^\/muay-thai(?:\/|\?|$)/, /^\/beta(?:\/|\?|$)/, /^\/gear(?:\/|\?|$)/],
         cleanupOutdatedCaches: true,
         // App data/API calls (Supabase, AI proxy) always go to the network —
         // never cache them. Only same-origin static assets are precached, plus

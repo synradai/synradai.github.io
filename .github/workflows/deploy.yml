@@ -32,6 +32,13 @@ jobs:
           npm run build:beta
           mkdir -p dist/beta
           cp -a dist-beta/. dist/beta/
+      # Gear register is a third Vite build. It lands in dist/gear after the
+      # live app and the beta, so those files stay as they are.
+      - name: Build the gear register
+        run: |
+          npm run build:gear
+          mkdir -p dist/gear
+          cp -a dist-gear/. dist/gear/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

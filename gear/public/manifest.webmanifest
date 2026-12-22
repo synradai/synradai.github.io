@@ -1,0 +1,11 @@
+{
+  "name": "Gear register",
+  "short_name": "Gear",
+  "start_url": "/gear/",
+  "display": "standalone",
+  "background_color": "#f4efe6",
+  "theme_color": "#1c1915",
+  "icons": [
+    { "src": "/gear/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
